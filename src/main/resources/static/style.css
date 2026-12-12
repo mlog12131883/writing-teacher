@@ -21,3 +21,16 @@ aside{padding:15px;background:#eef4ec;margin-top:15px}del{color:#983f2a}ins{colo
 #reader.large{font-size:23px}
 nav button{overflow-wrap:anywhere}
 @media(max-width:740px){main{padding:14px}#reader{font-size:17px}nav{scroll-snap-type:x mandatory}nav button{scroll-snap-align:start}}
+.sample{padding:7px 13px;border:1px solid #8ca99e;border-radius:6px;background:#f3f8f3;font-weight:600}
+.reviewBox{border-top:1px solid #ccd6cd;margin-top:20px;padding-top:18px}
+#credentials{margin-bottom:16px}
+#token{width:100%;border:1px solid #aebfb5;border-radius:5px;padding:11px;margin:6px 0;font-size:16px}
+button:disabled{opacity:.55;cursor:wait}
+dialog{width:min(620px,94vw);max-height:88dvh;padding:clamp(18px,4vw,32px);border:0;border-radius:12px;color:#172e2a;overflow-wrap:anywhere}
+dialog::backdrop{background:#0d292560}
+dialog h2,dialog p{margin:0 0 12px}
+dialog h3{font-size:15px;margin:17px 0 5px}
+dialog [lang=en]{font:18px/1.55 Georgia;white-space:pre-wrap}
+dialog aside{margin:0;border-radius:6px}
+#changes p{margin-top:3px;color:#465d55}
+#status{color:#764021}

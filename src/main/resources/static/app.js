@@ -1,5 +1,5 @@
 document.body.insertAdjacentHTML("beforeend",`<main>
-<header><strong>In My Words</strong><small><span id="edition">오늘의 영문 뉴스</span></small></header>
+<header><strong>In My Words</strong><small id="edition">오늘의 영문 뉴스</small><button class="sample">AI 첨삭 예시 보기</button></header>
 <section><div><h2>오늘의 기사 <span id="total"></span></h2><p class="muted">한 편을 골라 내 말로 정리해 보세요.</p><nav aria-label="기사 선택"></nav></div>
 <article hidden><div class="bar"><small id="source"></small><a id="link" target="_blank" rel="noopener noreferrer">동아일보에서 보기 ↗</a></div>
 <h1 id="headline"></h1>
@@ -15,14 +15,28 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <textarea id="draft" lang="en" placeholder="What happened? Why does it matter?"></textarea>
 <div class="bar"><small id="count"></small><button class="primary" id="save">초안 저장</button></div>
 <small id="notice" role="status"></small>
-</div><details><summary>AI 첨삭 예시 보기</summary>
-<p class="muted">아래는 가상 문장의 첨삭 예시입니다. 입력한 글은 전송되지 않습니다.</p>
-<aside lang="en">The city <del>plan</del> <ins>plans</ins> to <del>opening</del> <ins>open</ins> a new library next year.</aside>
-<p><b>주어와 동사의 수</b>　The city는 단수 주어라서 현재형 동사에 -s를 붙여요.</p>
-<p><b>동사 형태</b>　‘~할 계획이다’는 plan to 뒤에 동사원형을 써요.</p>
-<b>다시 쓰기 힌트</b>　도서관이 생기면 주민에게 어떤 변화가 있을까요? 기사에서 근거를 찾아 한 문장 덧붙여 보세요.
-</details></article></section>
-<footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small>초안은 이 브라우저에만 저장됩니다.</small></footer>
+<div class="reviewBox">
+<div class="bar"><b>AI 첨삭</b><button class="sample">예시 보기</button></div>
+<p class="muted" id="privacy">첨삭을 요청하면 영어 요약문만 OpenAI로 전송됩니다. API 사용료가 발생할 수 있습니다.</p>
+<div id="credentials" hidden>
+<label for="token">OpenAI API 키</label> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">키 발급 ↗</a>
+<input id="token" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false">
+<small>키는 저장하지 않으며 요청 후 입력란에서 지웁니다.</small>
+</div>
+<div class="bar"><button class="primary" id="review">AI 첨삭 받기</button><button id="reopen" hidden>결과 다시 보기</button></div>
+<p role="status" id="status"></p>
+</div>
+</div></article></section>
+<dialog id="feedback" aria-labelledby="feedbackTitle">
+<div class="bar"><h2 id="feedbackTitle"></h2><form method="dialog"><button autofocus>닫기 ✕</button></form></div>
+<small id="context"></small>
+<h3>초안</h3><p id="original" lang="en"></p>
+<h3>교정문</h3><aside id="corrected" lang="en"></aside>
+<h3>잘한 점</h3><p id="strength"></p>
+<h3>수정 이유</h3><div id="changes"></div>
+<h3>다시 쓰기 힌트</h3><p id="hint"></p>
+<form method="dialog"><button class="primary">돌아가기</button></form>
+</dialog><footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small>초안은 이 브라우저에만 저장됩니다.</small></footer>
 </main>`)
 const el=id=>document.getElementById(id), input=el('draft'), nav=document.querySelector('nav'), drafts=new Map()
 let key
@@ -42,7 +56,7 @@ function select(a,button){
  el('source').textContent='The Dong-A Ilbo　·　'+a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
  input.value=drafts.get(key)??''
  try{if(!drafts.has(key)) input.value=localStorage.getItem(key)??''}catch{}
- document.querySelector('details').open=false
+ updateReview()
  el('notice').textContent=''
  count()
 }
@@ -58,7 +72,7 @@ articles.forEach((a,i)=>{
  button.onclick=()=>select(a,button)
  nav.append(button)
 })
-input.oninput=()=>{count();save()}
+input.oninput=()=>{count();save();updateReview()}
 el('save').onclick=save
 nav.firstElementChild.click()
 }
@@ -133,4 +147,98 @@ async function start(){
   retry(nav,'기사 목록을 불러오지 못했습니다.',start)
  }
 }
+
+const example={
+ original:'The city plan to opening a new library next year. It will offer free classes for local students.',
+ revised:'The city plans to open a new library next year. It will offer free classes for local students.',
+ strength:'첫 문장에서 사업과 일정을 소개하고, 다음 문장에서 학생들이 받을 혜택을 구체적으로 설명했어요.',
+ edits:[
+  {before:'The city plan',after:'The city plans',reason:'주어인 The city가 단수이므로 현재형 동사에 -s를 붙여요.'},
+  {before:'to opening',after:'to open',reason:'‘~할 계획이다’라는 뜻의 plan to 다음에는 동사원형을 써요.'}
+ ],
+ hint:'두 문장을 한 문장으로 연결해 보세요. 도서관을 설명할 때 which will offer를 쓸 수 있어요.'
+}
+const results=new Map()
+const statusLine=el('status')
+const reviewButton=el('review')
+let pending=false
+
+function displayFeedback(data,sample=false){
+ el('feedbackTitle').textContent=sample?'AI 첨삭 예시':'나의 AI 첨삭'
+ el('context').textContent=sample?'가상의 요약문입니다. 내 초안은 그대로 유지됩니다.':'제출한 요약문의 영어 표현을 검토했습니다. 기사와의 사실 대조는 포함되지 않습니다.'
+ for(const name of ['original','strength','hint']) el(name).textContent=data[name]
+ el('corrected').textContent=data.revised
+ el('changes').replaceChildren()
+ if(!data.edits.length) el('changes').textContent='별도로 표시할 수정 사항이 없습니다.'
+ for(const edit of data.edits){
+  const before=document.createElement('del'),after=document.createElement('ins'),why=document.createElement('p')
+  before.textContent=edit.before
+  after.textContent=edit.after
+  why.textContent=edit.reason
+  el('changes').append(before,' → ',after,why)
+ }
+ el('feedback').showModal()
+ el('feedback').scrollTop=0
+}
+document.querySelectorAll('.sample').forEach(button=>button.onclick=()=>displayFeedback(example,true))
+if(location.hash==='#example') displayFeedback(example,true)
+window.addEventListener('hashchange',()=>{if(location.hash==='#example') displayFeedback(example,true)})
+el('feedback').onclose=()=>{if(location.hash==='#example') history.replaceState(null,'',location.pathname+location.search)}
+function updateReview(){
+ statusLine.textContent=pending?'첨삭을 진행하고 있습니다…':''
+ el('reopen').hidden=!results.has(key)
+}
+el('reopen').onclick=()=>displayFeedback(results.get(key))
+
+async function configure(){
+ if(local){
+  el('privacy').innerHTML='실제 첨삭은 <a href="http://127.0.0.1:8080/">로컬 앱</a>에서 사용할 수 있습니다. 파일에서 쓴 글은 직접 복사해 주세요.'
+  reviewButton.hidden=true
+  return
+ }
+ try{
+  const config=await getJson('/api/review')
+  el('credentials').hidden=config.configured
+ }catch{ el('credentials').hidden=false }
+}
+
+reviewButton.onclick=async()=>{
+ const original=input.value, articleKey=key
+ if(!original.trim()||original.length>3000){
+  statusLine.textContent='영어 요약을 1~3,000자 이내로 입력해 주세요.'
+  input.focus()
+  return
+ }
+ const headers={'Content-Type':'application/json','X-Writing-Helper':'review'}
+ if(!el('credentials').hidden){
+  const token=el('token').value.trim()
+  if(!/^[!-~]{1,512}$/.test(token)){
+   statusLine.textContent='OpenAI API 키를 입력해 주세요.'
+   el('token').focus()
+   return
+  }
+  headers['X-OpenAI-Key']=token
+  el('token').value=''
+ }
+ pending=reviewButton.disabled=true
+ updateReview()
+ try{
+  const response=await fetch('/api/review',{method:'POST',headers,body:JSON.stringify({text:original}),redirect:'error',signal:AbortSignal.timeout(70000)})
+  const data=await response.json()
+  if(!response.ok){
+   statusLine.textContent=data.error||'첨삭을 요청하지 못했습니다.'
+   return
+  }
+  const result={...data,original}
+  results.set(articleKey,result)
+  statusLine.textContent='첨삭이 완료되었습니다. 제출한 초안 기준으로 확인해 주세요.'
+  if(key===articleKey && input.value===original && !el('feedback').open) displayFeedback(result)
+ }catch{
+  statusLine.textContent='서버 연결을 확인한 후 다시 시도해 주세요.'
+ }finally{
+  pending=reviewButton.disabled=false
+  el('reopen').hidden=!results.has(key)
+ }
+}
+configure()
 start()
