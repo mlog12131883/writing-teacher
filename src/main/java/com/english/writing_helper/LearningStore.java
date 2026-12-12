@@ -28,6 +28,8 @@ class LearningStore {
 
     @Transactional
     public void storeEdition(Edition edition) {
+        // Replace the selection only. All article bodies and study history remain intact.
+        db.update("DELETE FROM daily_pick WHERE edition_day=?",edition.day());
         int rank=0;
         for (var item:edition.articles()) {
             if (find(item.id()).isEmpty())

@@ -1,7 +1,22 @@
 document.body.insertAdjacentHTML("beforeend",`<main>
-<header><strong>In My Words</strong><small id="edition">오늘의 영문 뉴스</small><button id="archive" class="archiveButton">학습 기록</button><button class="sample">AI 첨삭 예시 보기</button></header>
-<section><div><h2>오늘의 기사 <span id="total"></span></h2><p class="muted">한 편을 골라 내 말로 정리해 보세요.</p><nav aria-label="기사 선택"></nav></div>
-<article hidden><div class="bar"><small id="source"></small><a id="link" target="_blank" rel="noopener noreferrer">동아일보에서 보기 ↗</a></div>
+<header><a class="brand" href="#today">In My Words</a>
+<nav aria-label="주 메뉴"><a id="todayTab" href="#today">오늘의 기사</a><a id="archive" href="#history">학습 기록</a></nav>
+<button class="sample">AI 첨삭 예시 보기</button></header>
+<section id="today">
+<div class="pageTitle"><h1>오늘의 기사 <span id="total"></span></h1><small id="edition"></small></div>
+<div class="bar drawTools"><p class="muted" id="pickInfo" role="status">무작위로 뽑은 기사 중 한 편을 골라 공부해 보세요.</p><button id="redraw" hidden>↻ 다시 뽑기</button></div>
+<div id="feed" class="stories" aria-label="기사 선택"></div>
+</section>
+<section id="historyPage" hidden>
+<div class="pageTitle"><h1>학습 기록 <span id="historyCount"></span></h1><small>최근 저장순</small></div>
+<p class="muted">기사를 선택하면 저장한 필기, 요약문과 첨삭 기록을 다시 볼 수 있어요.</p>
+<div id="searchBox"><input type="search" id="searchHistory" placeholder="기사 제목으로 검색" aria-label="학습 기록 제목 검색">
+<label><input type="checkbox" id="reviewedOnly"> 첨삭 받은 기사만</label></div>
+<div id="archiveList" class="stories" aria-live="polite"></div>
+</section>
+<section id="editor" hidden>
+<a id="backToList" href="#today">← 오늘의 기사</a>
+<div id="editorStatus" role="status"></div><article hidden><div class="bar"><small id="source"></small><a id="link" target="_blank" rel="noopener noreferrer">동아일보에서 보기 ↗</a></div>
 <h1 id="headline"></h1>
 <div class="bar tools">
 <button id="toggle" aria-controls="reader" aria-expanded="true">본문 접기 ↑</button>
@@ -51,12 +66,9 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <h3>다시 쓰기 힌트</h3><p id="hint"></p>
 <form method="dialog"><button class="primary">돌아가기</button></form>
 </dialog>
-<dialog id="historyDialog" aria-labelledby="archiveTitle">
-<div class="bar"><h2 id="archiveTitle">학습 기록</h2><form method="dialog"><button>닫기 ✕</button></form></div>
-<div id="archiveList"></div>
-</dialog><footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small><span id="storageInfo">요약 · 필기 · 첨삭 기록 자동 저장</span></small></footer>
+<footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small><span id="storageInfo">요약 · 필기 · 첨삭 기록 자동 저장</span></small></footer>
 </main>`)
-const el=id=>document.getElementById(id), input=el('draft'), nav=document.querySelector('nav'), drafts=new Map()
+const el=id=>document.getElementById(id), input=el('draft'), feedList=el('feed'), drafts=new Map()
 let key, current
 const studies=createStudyStore((state,message,saved)=>{
  if(current!==state) return
@@ -91,7 +103,7 @@ function save(immediate=false){
  try{localStorage.setItem(key,input.value);el('notice').textContent='이 브라우저에 저장했습니다.'}
  catch{el('notice').textContent='저장소를 사용할 수 없어 현재 탭에서만 유지됩니다.'}
 }
-async function select(a,button){
+async function select(a){
  if(current) studies.flush(current)
  current=null
  input.readOnly=true
@@ -109,7 +121,7 @@ async function select(a,button){
  expand(true)
  document.querySelector("article").hidden=false
  key='inmywords:'+a.id
- for(const item of nav.children)item.setAttribute('aria-current',item===button)
+ document.title=a.title+' · In My Words'
  el('link').href=a.url
  el('headline').textContent=a.title
  el('source').textContent='The Dong-A Ilbo　·　'+a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
@@ -130,7 +142,7 @@ async function select(a,button){
    void refreshRecords(a.id)
    count()
   }catch{
-   if(key===selectedKey) retry(reader,'학습 기록을 열 수 없습니다.',()=>select(a,button))
+   if(key===selectedKey) retry(reader,'학습 기록을 열 수 없습니다.',()=>select(a))
   }
   return
  }
@@ -142,24 +154,62 @@ async function select(a,button){
  el('notice').textContent=''
  count()
 }
-function showList(articles) {
-nav.replaceChildren()
-el('total').textContent=articles.length+'편'
-articles.forEach((a,i)=>{
- const button=document.createElement('button')
- const label=document.createElement('small'),title=document.createElement('b')
- button.dataset.article=a.id
- label.textContent='0'+(i+1)+'　/　'+a.date.slice(4,6)+'.'+a.date.slice(6)
+function displayEdition(feed){
+ el('edition').textContent=feed.day+'  /  영문 뉴스'
+ el('pickInfo').textContent=feed.articles.length
+  ? '오늘 발행된 기사 중 무작위로 뽑았어요. 제목을 눌러 공부를 시작하세요.'
+  : '오늘 발행된 기사가 아직 없습니다. 잠시 후 다시 확인해 주세요.'
+ el('redraw').hidden=false
+ el('redraw').textContent=feed.articles.length?'↻ 다시 뽑기':'새 기사 확인'
+ showList(feed.articles)
+}
+el('redraw').onclick=async()=>{
+ const button=el('redraw')
+ button.disabled=true
+ el('pickInfo').textContent='오늘의 기사를 다시 고르고 있습니다…'
+ try{
+  const response=await fetch('/api/articles/draw',{method:'POST',headers:{'X-Writing-Helper':'draw'}})
+  if(!response.ok) throw new Error('draw')
+  const feed=await response.json()
+  const previous=new Set([...feedList.children].map(a=>a.dataset.article))
+  displayEdition(feed)
+  if(feed.articles.length && feed.articles.every(a=>previous.has(a.id)))
+   el('pickInfo').textContent='현재 오늘의 기사를 모두 표시하고 있어요.'
+ }catch{
+  el('pickInfo').textContent='새 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+ }finally{button.disabled=false}
+}
+const articlesById=new Map()
+let records=[], navigation=0
+function story(container,a,index,from,meta,action){
+ articlesById.set(a.id,a)
+ const link=document.createElement('a')
+ link.href='#'+from+'/'+a.id
+ link.dataset.article=a.id
+ const number=document.createElement('span'),body=document.createElement('div')
+ const title=document.createElement('b'),label=document.createElement('small'),open=document.createElement('span')
+ number.className='storyNumber'
+ number.textContent=String(index+1).padStart(2,'0')
+ title.lang='en'
  title.textContent=a.title
- button.append(label,title)
- button.onclick=()=>select(a,button)
- nav.append(button)
-})
-input.oninput=()=>{count();save();updateReview()}
-el('save').onclick=async()=>{await save(true); if(current) void refreshRecords(current.id)}
-nav.firstElementChild.click()
+ label.textContent=meta
+ open.className='openStory'
+ open.textContent=action+' →'
+ body.append(label,title)
+ link.append(number,body,open)
+ container.append(link)
 }
 
+function showList(articles){
+ feedList.replaceChildren()
+ el('total').textContent=articles.length+'편'
+ articles.forEach((a,i)=>{
+  const date=a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
+  story(feedList,a,i,'today','The Dong-A Ilbo  ·  '+date,'읽고 쓰기')
+ })
+}
+input.oninput=()=>{count();save();updateReview()}
+el('save').onclick=async()=>{await save(true); if(current) void refreshRecords(current.id)}
 const reader=el('reader')
 const marks=createArticleMarks(reader,el('marking'),(markKey,value)=>{
  if(local) return false
@@ -228,21 +278,28 @@ async function loadReader(article){
 }
 
 async function start(){
- nav.textContent='기사 목록을 불러오는 중입니다…'
+ feedList.textContent='기사 목록을 불러오는 중입니다…'
  try{
   if(local){
    el('archive').hidden=true
    el('storageInfo').textContent='파일 시안 · 브라우저에만 저장'
    el('edition').textContent='저장된 기사 · 오프라인 읽기'
+   el('pickInfo').textContent='기사 한 편을 골라 읽고, 내 말로 요약해 보세요.'
    showList(articles)
   }else{
    const feed=await getJson('/api/articles')
-   el('edition').textContent=feed.day+'  /  영문 뉴스'
-   showList(feed.articles)
-   for(const article of feed.articles) studies.open(article.id).catch(()=>{})
+   displayEdition(feed)
+   // Only import legacy browser copies. The editor fetches other work on demand.
+   try{
+    const legacy=Object.keys(localStorage)
+    for(const {id} of feed.articles){
+     if(legacy.some(k=>k==='inmywords:'+id || k.startsWith('inmywords:marks:'+id+':') || k==='inmywords:pending:'+id))
+      studies.open(id).catch(()=>{})
+    }
+   }catch{}
   }
  }catch(error){
-  retry(nav,'기사 목록을 불러오지 못했습니다.',start)
+  retry(feedList,'기사 목록을 불러오지 못했습니다.',start)
  }
 }
 
@@ -280,8 +337,7 @@ function displayFeedback(data,sample=false){
  el('feedback').scrollTop=0
 }
 document.querySelectorAll('.sample').forEach(button=>button.onclick=()=>displayFeedback(example,true))
-if(location.hash==='#example') displayFeedback(example,true)
-window.addEventListener('hashchange',()=>{if(location.hash==='#example') displayFeedback(example,true)})
+
 el('feedback').onclose=()=>{if(location.hash==='#example') history.replaceState(null,'',location.pathname+location.search)}
 function updateReview(){
  statusLine.textContent=pending?(freeMode?'이 PC에서 첨삭 중입니다. 첫 요청은 모델 준비로 조금 더 걸릴 수 있어요.':'첨삭을 진행하고 있습니다…'):''
@@ -393,23 +449,79 @@ async function refreshRecords(id){
  }catch{if(current?.id===id) statusLine.textContent='이전 기록을 불러오지 못했습니다.'}
 }
 el('revisions').ontoggle=()=>{if(el('revisions').open && current) void refreshRecords(current.id)}
-el('archive').onclick=async()=>{
+function showHistory(){
+ const query=el('searchHistory').value.trim().toLowerCase()
+ const filtered=records.filter(({article,reviews})=>
+  article.title.toLowerCase().includes(query) && (!el('reviewedOnly').checked || reviews>0))
  const list=el('archiveList')
- list.textContent='불러오는 중…'
- el('historyDialog').showModal()
+ list.replaceChildren()
+ el('historyCount').textContent=filtered.length+'편'
+ if(!records.length){
+  list.textContent='아직 저장한 기록이 없어요. '
+  const today=document.createElement('a')
+  today.href='#today'
+  today.textContent='오늘의 기사 선택하기 →'
+  list.append(today)
+ }else if(!filtered.length) list.textContent='조건에 맞는 기록이 없습니다.'
+ filtered.forEach(({article,updated,reviews},i)=>{
+  story(list,article,i,'history',formatDate(updated)+' 저장  ·  첨삭 '+reviews+'건','기록 열기')
+ })
+}
+el('searchHistory').oninput=el('reviewedOnly').onchange=showHistory
+
+async function route(){
+ const ticket=++navigation
+ const match=location.hash.match(/^#(today|history)(?:\/(\d+))?$/)
+ const archive=match?.[1]==='history' && !local
+ const id=match?.[2]
+ if(current) void studies.flush(current)
+ current=null
+ key=null
+ request?.abort()
+ marks.reset()
+ if(el('feedback').open) el('feedback').close()
+ el('today').hidden=archive || !!id
+ el('historyPage').hidden=!archive || !!id
+ el('editor').hidden=!id
+ document.querySelector('article').hidden=true
+ el('todayTab').setAttribute('aria-current',archive?'false':'page')
+ el('archive').setAttribute('aria-current',archive?'page':'false')
+ const label=archive?'학습 기록':'오늘의 기사'
+ document.title=label+' · In My Words'
+ el('backToList').href=archive?'#history':'#today'
+ el('backToList').textContent='← '+label
+ window.scrollTo(0,0)
+ if(location.hash==='#example') displayFeedback(example,true)
+ if(!id && !archive) return
+ const status=el(id?'editorStatus':'archiveList')
+ status.textContent='불러오는 중…'
  try{
-  await studies.flushAll()
-  const entries=await getJson('/api/study')
-  list.textContent=entries.length?'':'저장된 학습 기록이 없습니다.'
-  for(const entry of entries){
-   recordButton(list,entry.article.title,formatDate(entry.updated)+' · 첨삭 '+entry.reviews+'건',()=>{
-    el('historyDialog').close()
-    const button=[...nav.children].find(b=>b.dataset.article===entry.article.id)
-    select(entry.article,button)
-    document.querySelector('article').scrollIntoView()
-   })
+  if(!id){
+   await studies.flushAll()
+   const entries=await getJson('/api/study')
+   if(ticket!==navigation) return
+   records=entries
+   for(const entry of entries) articlesById.set(entry.article.id,entry.article)
   }
- }catch{list.textContent='학습 기록을 불러오지 못했습니다.'}
+  if(!id) return showHistory()
+  if(!articlesById.has(id) && !local){
+   const info=await getJson('/api/articles/'+id+'/info')
+   if(ticket!==navigation) return
+   articlesById.set(id,info)
+  }
+  const article=articlesById.get(id)
+  if(!article){
+   status.textContent='해당 기사를 찾을 수 없습니다. 목록에서 다른 기사를 선택해 주세요.'
+   return
+  }
+  status.textContent=''
+  await select(article)
+ }catch{
+  if(ticket===navigation) retry(status,'기록을 불러오지 못했습니다.',route)
+ }
 }
 configure()
-start()
+start().then(()=>{
+ window.addEventListener('hashchange',route)
+ route()
+})

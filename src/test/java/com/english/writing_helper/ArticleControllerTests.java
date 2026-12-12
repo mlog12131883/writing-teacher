@@ -31,4 +31,23 @@ class ArticleControllerTests {
     @Test void failsOnMissingText() {
         assertThrows(IOException.class,()->ArticleController.paragraphs(Jsoup.parse("<p>Missing</p>")));
     }
+    @Test void drawsOnlyTodayAndChangesSelectionIfPossible(){
+        var day=java.time.LocalDate.of(2026,12,12);
+        var pool=new java.util.ArrayList<ArticleController.Article>();
+        pool.add(new ArticleController.Article("old","20261211","Old","url"));
+        assertTrue(ArticleController.draw(pool,day,List.of()).isEmpty());
+        for(int i=0;i<6;i++){
+            pool.add(new ArticleController.Article(""+i,"20261212","Title "+i,"url"));
+            var items=ArticleController.draw(pool,day,List.of());
+            assertEquals(Math.min(i+1,5),items.size());
+            assertTrue(items.stream().allMatch(a->a.date().equals("20261212")));
+            assertEquals(items.size(),items.stream().distinct().count());
+        }
+        var previous=ArticleController.draw(pool,day,List.of());
+        for(int i=0;i<20;i++){
+            var next=ArticleController.draw(pool,day,previous);
+            assertFalse(previous.containsAll(next));
+            previous=next;
+        }
+    }
 }

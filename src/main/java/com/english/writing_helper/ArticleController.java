@@ -2,6 +2,7 @@ package com.english.writing_helper;
 
 import java.io.IOException;
 import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
@@ -36,33 +37,31 @@ public class ArticleController {
 
     static List<Article> headlines(Document doc) {
         var ids = new HashSet<String>();
-        var words = new HashSet<String>();
         var choices = new ArrayList<Article>();
-        var reserve = new ArrayList<Article>();
         for (var anchor : doc.select("a[href]")) {
             var match = LINK.matcher(anchor.absUrl("href"));
             var title = anchor.text();
             if (!match.matches() || title.isBlank() || !ids.add(match.group(2))
                     || title.equals("Editorial") || title.equals("Op-ed")) continue;
             var article = new Article(match.group(2),match.group(1),title,match.group());
-            var terms = Arrays.stream(title.toLowerCase(Locale.ROOT).split("[^a-z]+"))
-                .filter(w -> w.length() >= 6).toList();
-            if (terms.stream().anyMatch(words::contains)) reserve.add(article);
-            else {
-                choices.add(article);
-                words.addAll(terms);
-            }
+            choices.add(article);
         }
-        if (choices.size() < 5) choices.addAll(reserve);
-        var result = new ArrayList<Article>();
-        int count = Math.min(5, choices.size());
-        for (int i=0; i<count; i++) {
-            int index = (int)Math.round(i * (choices.size()-1.0) / Math.max(1,count-1));
-            result.add(choices.get(index));
-        }
-        return List.copyOf(result);
+        return choices;
     }
 
+    static List<Article> draw(List<Article> candidates,LocalDate day,List<Article> previous) {
+        String stamp=day.format(DateTimeFormatter.BASIC_ISO_DATE);
+        var pool=new ArrayList<>(candidates.stream().filter(a->a.date().equals(stamp)).toList());
+        Collections.shuffle(pool);
+        int count=Math.min(5,pool.size());
+        var selected=pool.subList(0,count);
+        // A manual redraw should introduce a new headline when a spare exists.
+        if (pool.size()>count && previous.containsAll(selected))
+            Collections.swap(pool,count-1,count);
+        else if (count>1 && selected.equals(previous))
+            Collections.rotate(selected,1);
+        return List.copyOf(selected);
+    }
     static List<String> paragraphs(Document doc) throws IOException {
         var body = doc.selectFirst("#article_text");
         if (body == null) throw new IOException("Missing article container");
@@ -78,27 +77,56 @@ public class ArticleController {
     @Scheduled(cron="0 0 6 * * *", zone="Asia/Seoul")
     public void refresh() { list(); }
 
+    private LocalDate poolDay;
+    private List<Article> candidates=List.of();
+
     @GetMapping
     public synchronized Edition list() {
-        if (edition == null) edition=store.latest();
-        var now = ZonedDateTime.now(SEOUL);
-        var day = now.minusHours(6).toLocalDate();
-        if ((edition == null || !edition.day().equals(day)) && !now.toInstant().isBefore(retryAfter)) {
+        return edition(false);
+    }
+
+    @PostMapping(value="/draw",headers="X-Writing-Helper=draw")
+    public synchronized Edition redraw() {
+        return edition(true);
+    }
+
+    private Edition edition(boolean redraw) {
+        LocalDate day=LocalDate.now(SEOUL);
+        String stamp=day.format(DateTimeFormatter.BASIC_ISO_DATE);
+        if (edition==null) edition=store.latest();
+        boolean valid=edition!=null && edition.day().equals(day)
+            && edition.articles().stream().allMatch(a->a.date().equals(stamp));
+        if (!redraw && valid && edition.articles().size()==5) return edition;
+        if (!day.equals(poolDay) && !Instant.now().isBefore(retryAfter)) {
             try {
-                var items = headlines(fetch("https://www.donga.com/en"));
-                if (items.isEmpty()) throw new IOException("No headlines found");
-                var next = new Edition(day, items);
-                store.storeEdition(next);
-                edition = next;
+                candidates=headlines(fetch("https://www.donga.com/en"));
+                if (candidates.isEmpty()) throw new IOException("No headline links found");
+                long count=candidates.stream().filter(a->a.date().equals(stamp)).count();
+                if (count>=5) poolDay=day;
+                else retryAfter=Instant.now().plusSeconds(300);
             } catch (IOException ex) {
-                retryAfter = Instant.now().plusSeconds(300);
+                retryAfter=Instant.now().plusSeconds(300);
                 LoggerFactory.getLogger(getClass()).warn("Cannot refresh headlines",ex);
+                if (valid && !redraw) return edition;
+                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
         }
-        if (edition == null) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        if (candidates.isEmpty()) {
+            if (valid) return edition;
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        }
+        var previous=valid ? edition.articles() : List.<Article>of();
+        var items=draw(candidates,day,previous);
+        if (items.isEmpty()) return valid ? edition : new Edition(day,List.of());
+        if (!redraw && previous.size()>=items.size()) return edition;
+        var next=new Edition(day,items);
+        store.storeEdition(next);
+        edition=next;
         return edition;
     }
 
+    @GetMapping("/{id}/info")
+    Article info(@PathVariable String id) { return store.require(id); }
     @GetMapping("/{id}")
     public synchronized List<String> read(@PathVariable String id) {
         var item=store.require(id);

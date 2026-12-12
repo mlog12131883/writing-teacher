@@ -11,6 +11,7 @@ const url='http://127.0.0.1:8098/'
   const id=(await (await fetch(url+'api/articles')).json()).articles[0].id
   await p.addInitScript(id=>localStorage.setItem('inmywords:'+id,'Old draft'),id)
   await p.goto(url)
+  await p.locator("#feed [data-article]").first().click()
   await p.waitForSelector('#reader p')
   assert.equal(await p.inputValue('#draft'),'Old draft')
   await p.click('[data-pen=red]')
@@ -37,6 +38,8 @@ const url='http://127.0.0.1:8098/'
   }
   const fresh=await browser.newPage()
   await fresh.goto(url)
+  await fresh.click("#archive")
+  await fresh.click("#archiveList [data-article]")
   await fresh.waitForSelector('#reader .yellow.red')
   await fresh.waitForSelector('.ink-layer path')
   assert.equal(await fresh.inputValue('#draft'),'Students needs a new library.')
@@ -46,7 +49,7 @@ const url='http://127.0.0.1:8098/'
   assert.equal(await fresh.innerText('#original'),'The city plan to open a school.')
   await fresh.keyboard.press('Escape')
   await fresh.click('#archive')
-  await fresh.click('#archiveList button')
+  await fresh.click('#archiveList [data-article]')
   console.log('History and cross-browser restore passed')
  }finally{await browser.close()}
 })()

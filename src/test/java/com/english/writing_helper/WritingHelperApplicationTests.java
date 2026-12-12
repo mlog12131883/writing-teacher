@@ -35,7 +35,7 @@ class WritingHelperApplicationTests {
         assertEquals("First",store.versions("11").getLast().draft());
         store.append("11","First",new ReviewController.Feedback("Corrected","잘했어요",List.of(),"힌트"));
         store.append("11","Second",new ReviewController.Feedback("New","좋아요",List.of(),"복습"));
-        store.storeEdition(new Edition(day.plusDays(1),List.of(new Article("22","20261212","Two","url"))));
+        store.storeEdition(new Edition(day,List.of(new Article("22","20261212","Two","url"))));
         assertEquals("22",store.latest().articles().getFirst().id());
         assertEquals("First paragraph",store.body("11").getFirst());
         assertEquals("Second",store.read("11").draft());
