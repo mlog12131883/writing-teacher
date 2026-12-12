@@ -14,7 +14,8 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <button data-pen="red" aria-pressed="false">빨간 밑줄</button>
 <button data-pen="ink" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12 Q5 14 6 17 Q10 9 18 3" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>자유펜</button>
 <button data-pen="erase" aria-pressed="false">지우개</button>
-<button id="undoMark" disabled>↶ 실행 취소</button>
+<button id="undoMark" title="실행 취소 (Ctrl+Z)" aria-keyshortcuts="Control+Z" disabled>↶ 실행 취소</button>
+<button id="redoMark" title="다시 실행 (Ctrl+Shift+Z)" aria-keyshortcuts="Control+Shift+Z" disabled>↷ 다시 실행</button>
 </div>
 <small id="markHint" role="status"></small>
 </div>

@@ -3,10 +3,12 @@
 function createArticleMarks(reader, panel) {
   const tools = panel.querySelectorAll('[data-pen]')
   const undo = panel.querySelector('#undoMark')
+  const redo = panel.querySelector('#redoMark')
   const hint = panel.querySelector('#markHint')
   const styles = ['', 'yellow', 'red', 'yellow red']
   const memory = new Map()
   const history = []
+  const future = []
   let lastScroll = -Infinity
   let pen, storageKey, lines, flags, gesture, toolbarSelection, textRuns
 
@@ -16,6 +18,7 @@ function createArticleMarks(reader, panel) {
   })
 
   function remember(action) {
+    future.length = 0
     history.push(action)
     if (history.length > 50) history.shift()
   }
@@ -42,8 +45,8 @@ function createArticleMarks(reader, panel) {
   function reset() {
     storageKey = gesture = toolbarSelection = null
     ink.reset()
-    history.length = 0
-    undo.disabled = true
+    history.length = future.length = 0
+    undo.disabled = redo.disabled = true
     panel.hidden = true
     activate(null)
   }
@@ -103,6 +106,7 @@ function createArticleMarks(reader, panel) {
   function save(textChanged = true) {
     if (textChanged) textRuns = render()
     undo.disabled = !history.length
+    redo.disabled = !future.length
     const state = {runs:textRuns, strokes:ink.strokes()}
     memory.set(storageKey, state)
     try {
@@ -175,13 +179,23 @@ function createArticleMarks(reader, panel) {
       else activate(next === pen ? null : next)
     }
   }
-  undo.onclick = () => {
-    const last = history.pop()
+  function step(from, to) {
+    const last = from.pop()
     if (!last) return
-    if (last.previousInk) ink.restore(last.previousInk)
-    else flags.set(last.previous,last.start)
+    gesture = null
+    ink.cancel()
+    if (last.previousInk) {
+      to.push({previousInk:ink.strokes()})
+      ink.restore(last.previousInk)
+    } else {
+      const {start,previous} = last
+      to.push({start,previous:flags.slice(start,start+previous.length)})
+      flags.set(previous,start)
+    }
     save(!last.previousInk)
   }
+  undo.onclick = () => step(history,future)
+  redo.onclick = () => step(future,history)
 
   // Only the freehand mouse tool captures input. Touch panning always stays native.
   reader.addEventListener('scroll', () => { lastScroll = performance.now() }, {passive:true})
@@ -212,7 +226,15 @@ function createArticleMarks(reader, panel) {
     }
   }, {passive:true})
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && pen && !document.querySelector('dialog[open]')) activate(null)
+    if (panel.hidden || event.defaultPrevented || document.querySelector('dialog[open]')) return
+    if (event.key === 'Escape' && pen) activate(null)
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing ||
+        (event.code !== 'KeyZ' && event.key.toLowerCase() !== 'z')) return
+    if (event.target.isContentEditable || event.target.closest('input,textarea,select')) return
+    const button = event.shiftKey ? redo : undo
+    if (button.disabled) return
+    event.preventDefault()
+    button.click()
   })
   return {reset,load,visible(open) {
     panel.hidden = !open || !storageKey
@@ -355,6 +377,7 @@ function createFreePen(reader, position, changed) {
     const x = event.clientX-box.left, y = event.clientY-box.top
     if (x < 0 || x >= reader.clientWidth) return // scrollbar
     event.preventDefault()
+    reader.focus({preventScroll:true})
     reader.setPointerCapture(event.pointerId)
     const path = svg('path')
     layer.append(path)

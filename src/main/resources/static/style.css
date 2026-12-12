@@ -41,8 +41,9 @@ dialog aside{margin:0;border-radius:6px}
 .pens button[aria-pressed=true]{border-color:#11634f;box-shadow:inset 0 0 0 1px #11634f;background:#edf6f1}
 .pens [data-pen=yellow]{text-decoration:underline 6px #ffdf54;text-underline-offset:-3px;text-decoration-skip-ink:none}
 .pens [data-pen=red]{text-decoration:underline 2px #dc3939;text-underline-offset:3px}
-#undoMark{border:none;margin-left:auto;color:#11634f}
-#undoMark:disabled{cursor:default}
+#undoMark,#redoMark{border:none;color:#11634f;padding-inline:6px}
+#undoMark{margin-left:auto}
+.pens button:disabled{cursor:default}
 #markHint{display:block;margin-top:6px}
 #reader .yellow{background:#ffed83;color:inherit}
 #reader .red{text-decoration:underline 2px #d32f38;text-underline-offset:3px;text-decoration-skip-ink:none}
@@ -64,5 +65,5 @@ dialog aside{margin:0;border-radius:6px}
 @media(max-width:480px){
  .pens{display:grid;grid-template-columns:repeat(4,1fr)}
  .pens button{padding-inline:1px;justify-content:center}
- #undoMark{grid-column:1/-1;min-height:30px;padding-inline:6px}
+ #undoMark,#redoMark{grid-column:span 2;min-height:34px;margin:0}
 }
