@@ -34,3 +34,24 @@ dialog [lang=en]{font:18px/1.55 Georgia;white-space:pre-wrap}
 dialog aside{margin:0;border-radius:6px}
 #changes p{margin-top:3px;color:#465d55}
 #status{color:#764021}
+
+#marking{margin-bottom:8px}
+.pens{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pens button{font-size:14px;font-weight:600;min-height:38px;padding:5px 11px;border-radius:6px;color:#30443f;border:1px solid #d4ddd8}
+.pens button[aria-pressed=true]{border-color:#11634f;box-shadow:inset 0 0 0 1px #11634f;background:#edf6f1}
+.pens [data-pen=yellow]{text-decoration:underline 6px #ffdf54;text-underline-offset:-3px;text-decoration-skip-ink:none}
+.pens [data-pen=red]{text-decoration:underline 2px #dc3939;text-underline-offset:3px}
+#undoMark{border:none;margin-left:auto;color:#11634f}
+#undoMark:disabled{cursor:default}
+#markHint{display:block;margin-top:6px}
+#reader .yellow{background:#ffed83;color:inherit}
+#reader .red{text-decoration:underline 2px #d32f38;text-underline-offset:3px;text-decoration-skip-ink:none}
+#reader[data-pen]{cursor:text}
+#reader[data-pen=yellow] ::selection{background:#ffed83;color:inherit}
+#reader[data-pen=red] ::selection{background:#ffdad8;color:inherit}
+@media(max-width:480px){
+ .pens{gap:4px}
+ .pens button{font-size:13px;padding:5px 6px;min-height:40px}
+ #undoMark{padding-inline:2px}
+ #markHint{font-size:12px}
+}

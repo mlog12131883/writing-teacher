@@ -8,6 +8,15 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <small id="length"></small>
 <button id="size" aria-pressed="false">글자 크게</button>
 </div>
+<div id="marking" hidden>
+<div class="pens" role="group" aria-label="본문 표시 도구">
+<button data-pen="yellow" aria-pressed="false">형광펜</button>
+<button data-pen="red" aria-pressed="false">빨간펜</button>
+<button data-pen="erase" aria-pressed="false">지우개</button>
+<button id="undoMark" disabled>↶ 실행 취소</button>
+</div>
+<small id="markHint" role="status"></small>
+</div>
 <div id="reader" tabindex="0" aria-label="기사 본문" lang="en"></div>
 <div id="writing">
 <label for="draft"><b>나의 영어 요약</b></label>
@@ -78,6 +87,7 @@ nav.firstElementChild.click()
 }
 
 const reader=el('reader')
+const marks=createArticleMarks(reader,el('marking'))
 const local=location.protocol==='file:'
 let request
 
@@ -89,6 +99,7 @@ async function getJson(url, signal){
 
 function expand(open){
  reader.hidden=!open
+ marks.visible(open)
  el('toggle').setAttribute('aria-expanded',String(open))
  el('toggle').textContent=open?'본문 접기 ↑':'본문 펼치기 ↓'
  el('size').hidden=!open
@@ -110,6 +121,7 @@ function retry(container,message,action){
 
 async function loadReader(article){
  request?.abort()
+ marks.reset()
  request=new AbortController()
  const {signal}=request
  expand(true)
@@ -125,6 +137,7 @@ async function loadReader(article){
    return p
   }))
   reader.scrollTop=0
+  marks.load(article.id,lines)
   const words=lines.join(' ').trim().split(/\s+/).length
   el('length').textContent=words+' words · 약 '+Math.ceil(words/150)+'분'
  }catch(error){
