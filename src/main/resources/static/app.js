@@ -17,13 +17,13 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <small id="notice" role="status"></small>
 <div class="reviewBox">
 <div class="bar"><b>AI 첨삭</b><button class="sample">예시 보기</button></div>
-<p class="muted" id="privacy">첨삭을 요청하면 영어 요약문만 OpenAI로 전송됩니다. API 사용료가 발생할 수 있습니다.</p>
+<p class="muted" id="privacy">첨삭 설정을 확인하고 있습니다…</p>
 <div id="credentials" hidden>
 <label for="token">OpenAI API 키</label> · <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">키 발급 ↗</a>
 <input id="token" type="password" autocomplete="off" placeholder="sk-…" spellcheck="false">
 <small>키는 저장하지 않으며 요청 후 입력란에서 지웁니다.</small>
 </div>
-<div class="bar"><button class="primary" id="review">AI 첨삭 받기</button><button id="reopen" hidden>결과 다시 보기</button></div>
+<div class="bar"><button class="primary" id="review" disabled>AI 첨삭 받기</button><button id="reopen" hidden>결과 다시 보기</button></div>
 <p role="status" id="status"></p>
 </div>
 </div></article></section>
@@ -161,12 +161,13 @@ const example={
 const results=new Map()
 const statusLine=el('status')
 const reviewButton=el('review')
-let pending=false
+let pending=false, freeMode=false
 
 function displayFeedback(data,sample=false){
  el('feedbackTitle').textContent=sample?'AI 첨삭 예시':'나의 AI 첨삭'
  el('context').textContent=sample?'가상의 요약문입니다. 내 초안은 그대로 유지됩니다.':'제출한 요약문의 영어 표현을 검토했습니다. 기사와의 사실 대조는 포함되지 않습니다.'
  for(const name of ['original','strength','hint']) el(name).textContent=data[name]
+ el('strength').previousElementSibling.hidden=el('strength').hidden=!data.strength
  el('corrected').textContent=data.revised
  el('changes').replaceChildren()
  if(!data.edits.length) el('changes').textContent='별도로 표시할 수정 사항이 없습니다.'
@@ -185,7 +186,7 @@ if(location.hash==='#example') displayFeedback(example,true)
 window.addEventListener('hashchange',()=>{if(location.hash==='#example') displayFeedback(example,true)})
 el('feedback').onclose=()=>{if(location.hash==='#example') history.replaceState(null,'',location.pathname+location.search)}
 function updateReview(){
- statusLine.textContent=pending?'첨삭을 진행하고 있습니다…':''
+ statusLine.textContent=pending?(freeMode?'이 PC에서 첨삭 중입니다. 첫 요청은 모델 준비로 조금 더 걸릴 수 있어요.':'첨삭을 진행하고 있습니다…'):''
  el('reopen').hidden=!results.has(key)
 }
 el('reopen').onclick=()=>displayFeedback(results.get(key))
@@ -198,8 +199,19 @@ async function configure(){
  }
  try{
   const config=await getJson('/api/review')
-  el('credentials').hidden=config.configured
- }catch{ el('credentials').hidden=false }
+  if(config.provider==='local'){
+   freeMode=true
+   el('privacy').textContent=config.configured
+    ? '무료 · Qwen3 4B가 이 PC에서 첨삭합니다. 작성한 글은 외부로 보내지 않습니다.'
+    : '무료 모델 설치가 필요합니다. 프로젝트에서 setup-local-ai.ps1을 실행한 후 새로고침해 주세요.'
+   reviewButton.textContent='무료 AI 첨삭 받기'
+   reviewButton.disabled=!config.configured
+  }else if(config.provider==='openai'){
+   el('privacy').textContent='영어 요약문을 OpenAI로 전송합니다. API 사용료가 발생할 수 있습니다.'
+   el('credentials').hidden=config.configured
+   reviewButton.disabled=false
+  }
+ }catch{ el('privacy').textContent='설정을 확인하지 못했습니다. 새로고침해 주세요.' }
 }
 
 reviewButton.onclick=async()=>{
@@ -223,7 +235,7 @@ reviewButton.onclick=async()=>{
  pending=reviewButton.disabled=true
  updateReview()
  try{
-  const response=await fetch('/api/review',{method:'POST',headers,body:JSON.stringify({text:original}),redirect:'error',signal:AbortSignal.timeout(70000)})
+  const response=await fetch('/api/review',{method:'POST',headers,body:JSON.stringify({text:original}),redirect:'error',signal:AbortSignal.timeout(freeMode?300000:70000)})
   const data=await response.json()
   if(!response.ok){
    statusLine.textContent=data.error||'첨삭을 요청하지 못했습니다.'
