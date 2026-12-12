@@ -67,3 +67,11 @@ dialog aside{margin:0;border-radius:6px}
  .pens button{padding-inline:1px;justify-content:center}
  #undoMark,#redoMark{grid-column:span 2;min-height:34px;margin:0}
 }
+.archiveButton{background:#163e34;color:white;border-radius:6px;padding:8px 14px;font-weight:600}
+#archiveList button,#reviewRows button{display:block;text-align:left;padding:14px 4px;width:100%;border-bottom:1px solid #d8e1db;overflow-wrap:anywhere}
+#archiveList button:hover,#reviewRows button:hover{background:#f2f7f3}
+#archiveList small,#reviewRows small{display:block;margin-top:4px}
+#revisionRows details{margin-top:10px;padding:8px;background:#f6f8f5;overflow-wrap:anywhere}
+#revisionRows p{white-space:pre-wrap}
+#recovery{display:block;color:#963e26;text-decoration:underline}
+#recovery[hidden]{display:none}

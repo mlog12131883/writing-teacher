@@ -1,0 +1,74 @@
+name: writing-helper
+services:
+  db:
+    image: postgres:17.7-alpine
+    environment:
+      POSTGRES_DB: writing
+      POSTGRES_USER: writer
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-writing-only}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U writer -d writing"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  model-init:
+    image: curlimages/curl:8.17.0
+    user: "0:0"
+    volumes:
+      - ./.local-ai:/models
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        cd /models
+        hash=7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5
+        if [ -f model.gguf ]; then
+          echo "$$hash  model.gguf" | sha256sum -c -
+          exit 0
+        fi
+        curl -fsSL --retry 3 -o model.compose.part https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf
+        echo "$$hash  model.compose.part" | sha256sum -c -
+        mv model.compose.part model.gguf
+
+  ai:
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:1eef6a3a759a0c400eb31cd67ce1a2b881be9fb5f0e1d35368909d2f14fd3316
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
+    volumes:
+      - ./.local-ai:/models:ro
+    command: ["-m", "/models/model.gguf", "--host", "0.0.0.0", "--port", "8080", "--offline", "--no-ui", "--reasoning", "off", "--parallel", "1", "-c", "6144", "-t", "6", "--no-warmup", "--log-disable"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  app:
+    build: .
+    ports:
+      - "127.0.0.1:${APP_PORT:-8097}:8080"
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/writing
+      SPRING_DATASOURCE_USERNAME: writer
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-local-writing-only}
+      WRITING_AI_SERVER: http://ai:8080
+      WRITING_AI_PROVIDER: local
+    depends_on:
+      db:
+        condition: service_healthy
+      ai:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/review"]
+      interval: 8s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  pgdata:

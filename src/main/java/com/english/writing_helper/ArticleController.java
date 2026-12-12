@@ -23,7 +23,9 @@ public class ArticleController {
     private static final Pattern LINK = Pattern.compile(
         "https://www[.]donga[.]com/en/article/all/([0-9]{8})/([0-9]+)/1");
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
-    private final Map<String,List<String>> bodies = new HashMap<>();
+    private final LearningStore store;
+
+    public ArticleController(LearningStore store) { this.store=store; }
     private Edition edition;
     private Instant retryAfter = Instant.MIN;
 
@@ -78,14 +80,16 @@ public class ArticleController {
 
     @GetMapping
     public synchronized Edition list() {
+        if (edition == null) edition=store.latest();
         var now = ZonedDateTime.now(SEOUL);
         var day = now.minusHours(6).toLocalDate();
         if ((edition == null || !edition.day().equals(day)) && !now.toInstant().isBefore(retryAfter)) {
             try {
                 var items = headlines(fetch("https://www.donga.com/en"));
                 if (items.isEmpty()) throw new IOException("No headlines found");
-                edition = new Edition(day, items);
-                bodies.clear();
+                var next = new Edition(day, items);
+                store.storeEdition(next);
+                edition = next;
             } catch (IOException ex) {
                 retryAfter = Instant.now().plusSeconds(300);
                 LoggerFactory.getLogger(getClass()).warn("Cannot refresh headlines",ex);
@@ -97,16 +101,15 @@ public class ArticleController {
 
     @GetMapping("/{id}")
     public synchronized List<String> read(@PathVariable String id) {
-        var item = list().articles().stream().filter(a -> a.id().equals(id)).findFirst()
-            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-        if (!bodies.containsKey(id)) {
-            try {
-                bodies.put(id, paragraphs(fetch(item.url())));
-            } catch (IOException ex) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Article unavailable",ex);
-            }
+        var item=store.require(id);
+        var saved=store.body(id);
+        if (saved!=null) return saved;
+        try {
+            var lines=paragraphs(fetch(item.url()));
+            store.saveBody(id,lines);
+            return lines;
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Article unavailable",ex);
         }
-        return bodies.get(id);
     }
 }
-

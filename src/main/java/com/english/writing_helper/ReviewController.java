@@ -134,9 +134,21 @@ public class ReviewController {
         return ResponseEntity.status(status).body(Map.of("error",message));
     }
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private LearningStore store;
+
     @PostMapping(consumes="application/json",headers="X-Writing-Helper=review")
-    public ResponseEntity<?> review(@RequestBody Draft draft,
+    public ResponseEntity<?> submit(@RequestBody Draft draft,
+            @RequestHeader("X-Article-Id") String id,
             @RequestHeader(name="X-OpenAI-Key",defaultValue="") String supplied) {
+        store.require(id);
+        var result=review(draft,supplied);
+        if (result.getBody() instanceof Feedback feedback)
+            store.append(id,draft.text(),feedback);
+        return result;
+    }
+
+    ResponseEntity<?> review(Draft draft,String supplied) {
         String token=key.isBlank()?supplied.strip():key;
         if (draft.text()==null || draft.text().isBlank() || draft.text().length()>3000)
             return error(400,"영어 요약을 1~3,000자 이내로 입력해 주세요.");

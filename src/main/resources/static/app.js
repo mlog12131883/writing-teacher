@@ -1,5 +1,5 @@
 document.body.insertAdjacentHTML("beforeend",`<main>
-<header><strong>In My Words</strong><small id="edition">오늘의 영문 뉴스</small><button class="sample">AI 첨삭 예시 보기</button></header>
+<header><strong>In My Words</strong><small id="edition">오늘의 영문 뉴스</small><button id="archive" class="archiveButton">학습 기록</button><button class="sample">AI 첨삭 예시 보기</button></header>
 <section><div><h2>오늘의 기사 <span id="total"></span></h2><p class="muted">한 편을 골라 내 말로 정리해 보세요.</p><nav aria-label="기사 선택"></nav></div>
 <article hidden><div class="bar"><small id="source"></small><a id="link" target="_blank" rel="noopener noreferrer">동아일보에서 보기 ↗</a></div>
 <h1 id="headline"></h1>
@@ -26,6 +26,9 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <textarea id="draft" lang="en" placeholder="What happened? Why does it matter?"></textarea>
 <div class="bar"><small id="count"></small><button class="primary" id="save">초안 저장</button></div>
 <small id="notice" role="status"></small>
+<button id="recovery" hidden>저장되지 않은 사본 다운로드</button>
+<details id="revisions" hidden><summary>이전 요약 보기</summary><div id="revisionRows"></div></details>
+<details id="reviews" hidden><summary>첨삭 기록</summary><div id="reviewRows"></div></details>
 <div class="reviewBox">
 <div class="bar"><b>AI 첨삭</b><button class="sample">예시 보기</button></div>
 <p class="muted" id="privacy">첨삭 설정을 확인하고 있습니다…</p>
@@ -47,24 +50,92 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <h3>수정 이유</h3><div id="changes"></div>
 <h3>다시 쓰기 힌트</h3><p id="hint"></p>
 <form method="dialog"><button class="primary">돌아가기</button></form>
-</dialog><footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small>초안은 이 브라우저에만 저장됩니다.</small></footer>
+</dialog>
+<dialog id="historyDialog" aria-labelledby="archiveTitle">
+<div class="bar"><h2 id="archiveTitle">학습 기록</h2><form method="dialog"><button>닫기 ✕</button></form></div>
+<div id="archiveList"></div>
+</dialog><footer><small>기사 출처　<a href="https://www.donga.com/en">The Dong-A Ilbo</a></small><small><span id="storageInfo">요약 · 필기 · 첨삭 기록 자동 저장</span></small></footer>
 </main>`)
 const el=id=>document.getElementById(id), input=el('draft'), nav=document.querySelector('nav'), drafts=new Map()
-let key
+let key, current
+const studies=createStudyStore((state,message,saved)=>{
+ if(current!==state) return
+ el("notice").textContent=message
+ if(state.conflict) lockConflict(state)
+ else if(saved && state.draft.trim()) el('revisions').hidden=false
+})
+function lockConflict(state){
+ input.readOnly=true
+ el("save").disabled=true
+ el("marking").inert=true
+ marks.visible(false)
+ el("notice").textContent="저장 충돌이 있습니다. 사본을 내려받고 새로고침하세요."
+ el("recovery").hidden=false
+ el("recovery").onclick=()=>{
+  const a=document.createElement("a")
+  a.download="study-"+state.id+".json"
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(state.pending)],{type:"application/json"}))
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+  try{localStorage.removeItem("inmywords:pending:"+state.id)}catch{}
+ }
+}
 function count(){el('count').textContent=(input.value.match(/[a-z]+(?:['’-][a-z]+)*/gi)||[]).length+' words　·　권장 60–100단어'}
-function save(){
+function save(immediate=false){
+ if(!local){
+  if(!current) return
+  current.draft=input.value
+  return studies.change(current,immediate)
+ }
  drafts.set(key,input.value)
  try{localStorage.setItem(key,input.value);el('notice').textContent='이 브라우저에 저장했습니다.'}
  catch{el('notice').textContent='저장소를 사용할 수 없어 현재 탭에서만 유지됩니다.'}
 }
-function select(a,button){
+async function select(a,button){
+ if(current) studies.flush(current)
+ current=null
+ input.readOnly=true
+ input.value=""
+ el("save").disabled=true
+ el("marking").inert=false
+ el("recovery").hidden=true
+ for(const name of ["reviews","revisions"]){
+  el(name).hidden=true
+  el(name).open=false
+ }
+ request?.abort()
+ marks.reset()
+ reader.textContent="학습 기록을 불러오는 중입니다…"
+ expand(true)
  document.querySelector("article").hidden=false
- loadReader(a)
  key='inmywords:'+a.id
  for(const item of nav.children)item.setAttribute('aria-current',item===button)
  el('link').href=a.url
  el('headline').textContent=a.title
  el('source').textContent='The Dong-A Ilbo　·　'+a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
+ el('notice').textContent=''
+ count()
+ updateReview()
+ if(!local){
+  const selectedKey=key
+  try{
+   const state=await studies.open(a.id)
+   if(key!==selectedKey) return
+   current=state
+   input.value=state.draft
+   input.readOnly=state.conflict
+   el('save').disabled=state.conflict
+   if(state.conflict) lockConflict(state)
+   loadReader(a)
+   void refreshRecords(a.id)
+   count()
+  }catch{
+   if(key===selectedKey) retry(reader,'학습 기록을 열 수 없습니다.',()=>select(a,button))
+  }
+  return
+ }
+ input.readOnly=el('save').disabled=false
+ loadReader(a)
  input.value=drafts.get(key)??''
  try{if(!drafts.has(key)) input.value=localStorage.getItem(key)??''}catch{}
  updateReview()
@@ -77,6 +148,7 @@ el('total').textContent=articles.length+'편'
 articles.forEach((a,i)=>{
  const button=document.createElement('button')
  const label=document.createElement('small'),title=document.createElement('b')
+ button.dataset.article=a.id
  label.textContent='0'+(i+1)+'　/　'+a.date.slice(4,6)+'.'+a.date.slice(6)
  title.textContent=a.title
  button.append(label,title)
@@ -84,12 +156,19 @@ articles.forEach((a,i)=>{
  nav.append(button)
 })
 input.oninput=()=>{count();save();updateReview()}
-el('save').onclick=save
+el('save').onclick=async()=>{await save(true); if(current) void refreshRecords(current.id)}
 nav.firstElementChild.click()
 }
 
 const reader=el('reader')
-const marks=createArticleMarks(reader,el('marking'))
+const marks=createArticleMarks(reader,el('marking'),(markKey,value)=>{
+ if(local) return false
+ if(current && !current.conflict){
+  current.marks[markKey]=value
+  studies.change(current,true)
+ }
+ return true
+})
 const local=location.protocol==='file:'
 let request
 
@@ -139,7 +218,8 @@ async function loadReader(article){
    return p
   }))
   reader.scrollTop=0
-  marks.load(article.id,lines)
+  marks.load(article.id,lines,current?.marks)
+  if(current?.conflict) marks.visible(false)
   const words=lines.join(' ').trim().split(/\s+/).length
   el('length').textContent=words+' words · 약 '+Math.ceil(words/150)+'분'
  }catch(error){
@@ -151,12 +231,15 @@ async function start(){
  nav.textContent='기사 목록을 불러오는 중입니다…'
  try{
   if(local){
+   el('archive').hidden=true
+   el('storageInfo').textContent='파일 시안 · 브라우저에만 저장'
    el('edition').textContent='저장된 기사 · 오프라인 읽기'
    showList(articles)
   }else{
    const feed=await getJson('/api/articles')
    el('edition').textContent=feed.day+'  /  영문 뉴스'
    showList(feed.articles)
+   for(const article of feed.articles) studies.open(article.id).catch(()=>{})
   }
  }catch(error){
   retry(nav,'기사 목록을 불러오지 못했습니다.',start)
@@ -236,7 +319,9 @@ reviewButton.onclick=async()=>{
   input.focus()
   return
  }
- const headers={'Content-Type':'application/json','X-Writing-Helper':'review'}
+ if(!current || current.conflict) return
+ const articleId=current.id
+ const headers={'Content-Type':'application/json','X-Writing-Helper':'review','X-Article-Id':articleId}
  if(!el('credentials').hidden){
   const token=el('token').value.trim()
   if(!/^[!-~]{1,512}$/.test(token)){
@@ -258,14 +343,73 @@ reviewButton.onclick=async()=>{
   }
   const result={...data,original}
   results.set(articleKey,result)
+  if(key===articleKey) void refreshRecords(articleId)
   statusLine.textContent='첨삭이 완료되었습니다. 제출한 초안 기준으로 확인해 주세요.'
-  if(key===articleKey && input.value===original && !el('feedback').open) displayFeedback(result)
+  if(key===articleKey && input.value===original && !document.querySelector('dialog[open]')) displayFeedback(result)
  }catch{
   statusLine.textContent='서버 연결을 확인한 후 다시 시도해 주세요.'
  }finally{
   pending=reviewButton.disabled=false
   el('reopen').hidden=!results.has(key)
  }
+}
+function formatDate(time){
+ return new Date(time).toLocaleString('ko-KR',{dateStyle:'medium',timeStyle:'short'})
+}
+function recordButton(parent,title,subtitle,action){
+ const button=document.createElement('button')
+ const description=document.createElement('small')
+ description.textContent=subtitle
+ button.append(title,description)
+ button.onclick=action
+ parent.append(button)
+}
+async function refreshRecords(id){
+ try{
+  const [reviews,versions]=await Promise.all(['reviews','versions'].map(type=>getJson('/api/study/'+id+'/'+type)))
+  if(current?.id!==id) return
+  const rows=el('reviewRows')
+  rows.replaceChildren()
+  el('reviews').hidden=!reviews.length
+  el('reviews').querySelector('summary').textContent='첨삭 기록 '+reviews.length+'건'
+  for(const item of reviews){
+   const result={...item.feedback,original:item.original}
+   recordButton(rows,formatDate(item.created),item.original.slice(0,100),()=>displayFeedback(result))
+  }
+  if(reviews.length){
+   results.set(key,{...reviews[0].feedback,original:reviews[0].original})
+   el('reopen').hidden=false
+  }
+  const older=el('revisionRows')
+  older.replaceChildren()
+  el('revisions').hidden=!versions.length
+  for(const item of versions){
+   const details=document.createElement('details'), summary=document.createElement('summary'), text=document.createElement('p')
+   summary.textContent=formatDate(item.created)+' · '+item.draft.slice(0,45)
+   text.textContent=item.draft
+   details.append(summary,text)
+   older.append(details)
+  }
+ }catch{if(current?.id===id) statusLine.textContent='이전 기록을 불러오지 못했습니다.'}
+}
+el('revisions').ontoggle=()=>{if(el('revisions').open && current) void refreshRecords(current.id)}
+el('archive').onclick=async()=>{
+ const list=el('archiveList')
+ list.textContent='불러오는 중…'
+ el('historyDialog').showModal()
+ try{
+  await studies.flushAll()
+  const entries=await getJson('/api/study')
+  list.textContent=entries.length?'':'저장된 학습 기록이 없습니다.'
+  for(const entry of entries){
+   recordButton(list,entry.article.title,formatDate(entry.updated)+' · 첨삭 '+entry.reviews+'건',()=>{
+    el('historyDialog').close()
+    const button=[...nav.children].find(b=>b.dataset.article===entry.article.id)
+    select(entry.article,button)
+    document.querySelector('article').scrollIntoView()
+   })
+  }
+ }catch{list.textContent='학습 기록을 불러오지 못했습니다.'}
 }
 configure()
 start()

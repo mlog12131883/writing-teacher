@@ -1,6 +1,6 @@
 // Positions count UTF-16 characters in the original paragraphs, never screen pixels.
 // Each character can have yellow (1), red (2), or both (3).
-function createArticleMarks(reader, panel) {
+function createArticleMarks(reader, panel, onSave) {
   const tools = panel.querySelectorAll('[data-pen]')
   const undo = panel.querySelector('#undoMark')
   const redo = panel.querySelector('#redoMark')
@@ -51,7 +51,7 @@ function createArticleMarks(reader, panel) {
     activate(null)
   }
 
-  function load(id, paragraphs) {
+  function load(id, paragraphs, saved) {
     lines = paragraphs
     // A changed article must not inherit offsets from an earlier version.
     const text = lines.join('\n')
@@ -61,7 +61,8 @@ function createArticleMarks(reader, panel) {
     flags = new Uint8Array(text.length)
     let strokes = []
     try {
-      const stored = memory.get(storageKey) ?? JSON.parse(localStorage.getItem(storageKey) || '[]')
+      const stored = saved ? saved[storageKey] ?? [] :
+        memory.get(storageKey) ?? JSON.parse(localStorage.getItem(storageKey) || '[]')
       // Earlier releases stored only the text ranges.
       const runs = Array.isArray(stored) ? stored : stored.runs
       strokes = stored.strokes ?? []
@@ -108,6 +109,7 @@ function createArticleMarks(reader, panel) {
     undo.disabled = !history.length
     redo.disabled = !future.length
     const state = {runs:textRuns, strokes:ink.strokes()}
+    if (onSave && onSave(storageKey,state)) return
     memory.set(storageKey, state)
     try {
       if (textRuns.length || state.strokes.length) localStorage.setItem(storageKey, JSON.stringify(state))

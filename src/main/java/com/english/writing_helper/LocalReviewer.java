@@ -20,15 +20,22 @@ class LocalReviewer {
         .connectTimeout(Duration.ofSeconds(2)).build();
     private final JsonMapper json = JsonMapper.builder().build();
     private final Semaphore available = new Semaphore(1);
+    @org.springframework.beans.factory.annotation.Value("${writing.ai.server:}")
+    private String service="";
     private Process process;
     private URI base;
     private String token;
 
     boolean installed() {
-        return Files.isRegularFile(SERVER) && Files.isRegularFile(MODEL);
+        return !service.isBlank() || Files.isRegularFile(SERVER) && Files.isRegularFile(MODEL);
     }
 
     private synchronized void start() throws IOException, InterruptedException {
+        if (!service.isBlank()) {
+            base=URI.create(service);
+            token="local";
+            return;
+        }
         if (process != null && process.isAlive()) return;
         if (!installed()) throw new IOException("Local model not installed");
         int port;

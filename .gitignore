@@ -38,3 +38,5 @@ out/
 
 /docs/reader-data.js
 /.local-ai/
+/.data/
+/.env

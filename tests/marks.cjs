@@ -6,6 +6,23 @@ const yellow = '.pens [data-pen=yellow]'
 const red = '.pens [data-pen=red]'
 const erase = '.pens [data-pen=erase]'
 
+// Each test uses a private in-memory study store, never real learner data.
+async function isolatedPage(browser,options) {
+  const page=await browser.newPage(options)
+  const records=new Map()
+  await page.route('**/api/study/**',route=>{
+    const request=route.request(), path=new URL(request.url()).pathname
+    if (/\/(versions|reviews)$/.test(path)) return route.fulfill({json:[]})
+    if(request.method()==='PUT'){
+      const data=request.postDataJSON()
+      data.revision++
+      records.set(path,data)
+      return route.fulfill({json:{revision:data.revision}})
+    }
+    return route.fulfill({json:records.get(path)??{revision:0,draft:'',marks:{}}})
+  })
+  return page
+}
 async function load(page) {
   await page.waitForSelector('#reader p')
   await page.evaluate(()=> document.querySelector('#marking').scrollIntoView())
@@ -18,7 +35,7 @@ async function drag(page, distance) {
   await page.mouse.up()
 }
 async function desktop(browser) {
-  const page=await browser.newPage()
+  const page=await isolatedPage(browser)
   await page.goto(url)
   await load(page)
   const original=await page.innerText('#reader')
@@ -75,7 +92,7 @@ async function desktop(browser) {
   await page.close()
 }
 async function freehand(browser) {
-  const page = await browser.newPage()
+  const page = await isolatedPage(browser)
   page.setDefaultTimeout(6000)
   const ink = '.pens [data-pen=ink]'
   const strokes = page.locator('#reader .ink-layer path')
@@ -137,7 +154,7 @@ async function freehand(browser) {
 }
 
 async function mobile(browser) {
-  const page=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:375,height:800}})
+  const page=await isolatedPage(browser,{hasTouch:true,isMobile:true,viewport:{width:375,height:800}})
   await page.goto(url)
   await load(page)
   await page.tap(yellow)
