@@ -60,6 +60,56 @@ async function desktop(browser) {
   assert(await page.isHidden('#marking'))
   await page.close()
 }
+async function freehand(browser) {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(6000)
+  const ink = '.pens [data-pen=ink]'
+  const strokes = page.locator('#reader .ink-layer path')
+  await page.goto(url)
+  await load(page)
+  await page.click(ink)
+  const box = await page.locator('#reader p').first().boundingBox()
+  const x = box.x+95, y = box.y+16
+  await page.mouse.click(x,y)
+  assert.equal(await strokes.count(),1)
+  const tick = await strokes.first().boundingBox()
+  assert(Math.abs(tick.x+tick.width/2-x-0.5)<1 && Math.abs(tick.y+tick.height/2-y+1)<1)
+  await page.mouse.move(x+90,y)
+  await page.mouse.down()
+  for(let i=1;i<=32;i++){
+    const theta=i*Math.PI/16
+    await page.mouse.move(x+60+30*Math.cos(theta),y+12*Math.sin(theta))
+  }
+  await page.mouse.up()
+  assert.equal(await strokes.count(),2)
+  const circle = await strokes.last().evaluate(path => {
+    const {width,height} = path.getBBox()
+    return {width,height}
+  })
+  assert(Math.abs(circle.width-60)<1 && Math.abs(circle.height-24)<1)
+  await page.mouse.wheel(0,160)
+  await page.waitForFunction(()=>document.querySelector('#reader').scrollTop>100)
+  const delta=await page.locator('#reader').evaluate(r=>r.scrollTop)
+  assert(Math.abs((await strokes.first().boundingBox()).y-tick.y+delta)<1)
+  assert.equal(await strokes.count(),2)
+  await page.locator('#reader').evaluate(r=>r.scrollTop=0)
+  await page.click(erase)
+  await page.mouse.click(x+90,y)
+  assert.equal(await strokes.count(),1)
+  await page.click('#undoMark')
+  assert.equal(await strokes.count(),2)
+  await page.click('#size')
+  await page.waitForFunction(()=>document.querySelector('.ink-layer path').getBBox().width>19)
+  await page.reload()
+  await load(page)
+  assert.equal(await strokes.count(),2)
+  assert(Math.abs((await strokes.first().boundingBox()).x-tick.x)<1)
+  await page.locator('nav button').nth(1).click()
+  await load(page)
+  assert.equal(await strokes.count(),0)
+  await page.close()
+}
+
 async function mobile(browser) {
   const page=await browser.newPage({hasTouch:true,isMobile:true,viewport:{width:375,height:800}})
   await page.goto(url)
@@ -84,6 +134,13 @@ async function mobile(browser) {
   await page.touchscreen.tap(p.x+10,p.y+15)
   assert.equal(await page.locator('#reader span.yellow').count(),1)
   assert.equal(await top(),0)
+  await page.tap('.pens [data-pen=ink]')
+  await swipe('touchStart',230)
+  await swipe('touchMove',150)
+  await swipe('touchMove',70)
+  await swipe('touchEnd')
+  await page.waitForFunction(()=>document.querySelector('#reader').scrollTop>40)
+  assert.equal(await page.locator('.ink-layer path').count(),0)
   assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
   await page.close()
 }
@@ -93,6 +150,8 @@ async function mobile(browser) {
     browser.on('context',ctx=>ctx.on('page',p=>p.on('pageerror',console.error)))
     await desktop(browser)
     console.log('Desktop passed')
+    await freehand(browser)
+    console.log('Freehand passed')
     await mobile(browser)
     console.log('Mobile passed')
   }finally{await browser.close()}

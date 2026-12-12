@@ -11,7 +11,8 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <div id="marking" hidden>
 <div class="pens" role="group" aria-label="본문 표시 도구">
 <button data-pen="yellow" aria-pressed="false">형광펜</button>
-<button data-pen="red" aria-pressed="false">빨간펜</button>
+<button data-pen="red" aria-pressed="false">빨간 밑줄</button>
+<button data-pen="ink" aria-pressed="false"><svg width="17" height="17" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 12 Q5 14 6 17 Q10 9 18 3" stroke="currentColor" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg>자유펜</button>
 <button data-pen="erase" aria-pressed="false">지우개</button>
 <button id="undoMark" disabled>↶ 실행 취소</button>
 </div>
