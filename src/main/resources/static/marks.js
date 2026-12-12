@@ -30,7 +30,7 @@ function createArticleMarks(reader, panel, onSave) {
     else delete reader.dataset.pen
     for (const tool of tools) tool.setAttribute('aria-pressed', String(tool.dataset.pen === pen))
     if (pen === 'ink') {
-      hint.textContent = '클릭하면 ✓ 표시, 마우스로 드래그하면 자유롭게 그릴 수 있어요. Esc로 종료합니다.'
+      hint.textContent = matchMedia('(pointer:coarse)').matches ? '손가락은 스크롤에 사용합니다. 자유펜은 마우스나 전자펜으로 그리세요.' : '클릭하면 ✓ 표시, 마우스로 드래그하면 자유롭게 그릴 수 있어요.'
       return
     }
     if (pen === 'erase') {

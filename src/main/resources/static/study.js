@@ -56,6 +56,7 @@ function createStudyStore(notify) {
     state.dirty=true
     backup(state)
     clearTimeout(state.timer)
+    state.saveFailed=false
     notify(state,'저장 중…')
     if (immediate) return flush(state)
     state.timer=setTimeout(()=>flush(state),400)
@@ -89,10 +90,12 @@ function createStudyStore(notify) {
         if (state.dirty) backup(state)
       }
       try { localStorage.removeItem(pendingKey(state.id)) } catch {}
-      notify(state,'요약과 필기를 데이터베이스에 저장했습니다.',true)
+      state.saveFailed=false
+      notify(state,'저장됨 · '+new Date().toLocaleTimeString('ko-KR'),true)
     } catch {
       state.dirty=true
-      notify(state,'서버 저장 실패 · 초안 저장 버튼으로 다시 시도하세요.')
+      state.saveFailed=true
+      notify(state,'서버에 저장하지 못했습니다.')
     }
   }
   function flushAll() {
