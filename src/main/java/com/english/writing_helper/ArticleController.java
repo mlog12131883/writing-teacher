@@ -6,6 +6,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Pattern;
 import org.jsoup.Jsoup;
+import org.jsoup.Connection;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.slf4j.LoggerFactory;
@@ -29,10 +30,16 @@ public class ArticleController {
     public ArticleController(LearningStore store) { this.store=store; }
     private Edition edition;
     private Instant retryAfter = Instant.MIN;
+    // Remember IDs only, never cache the candidate feed for redraws.
+    private final Deque<Set<String>> recentLists = new ArrayDeque<>();
+
+    private static Connection connect(String url) {
+        return Jsoup.connect(url).userAgent("WritingHelper/1.0").followRedirects(false)
+            .header("Cache-Control","no-cache").timeout(10000).maxBodySize(2_000_000);
+    }
 
     private static Document fetch(String url) throws IOException {
-        return Jsoup.connect(url).userAgent("WritingHelper/1.0").followRedirects(false)
-            .timeout(10000).maxBodySize(2_000_000).get();
+        return connect(url).get();
     }
 
     static List<Article> headlines(Document doc) {
@@ -49,18 +56,33 @@ public class ArticleController {
         return choices;
     }
 
-    static List<Article> draw(List<Article> candidates,LocalDate day,List<Article> previous) {
-        String stamp=day.format(DateTimeFormatter.BASIC_ISO_DATE);
-        var pool=new ArrayList<>(candidates.stream().filter(a->a.date().equals(stamp)).toList());
-        Collections.shuffle(pool);
-        int count=Math.min(5,pool.size());
-        var selected=pool.subList(0,count);
-        // A manual redraw should introduce a new headline when a spare exists.
-        if (pool.size()>count && previous.containsAll(selected))
-            Collections.swap(pool,count-1,count);
-        else if (count>1 && selected.equals(previous))
-            Collections.rotate(selected,1);
-        return List.copyOf(selected);
+    static List<Article> draw(List<Article> candidates,LocalDate day,Set<String> excluded,
+                              Collection<Set<String>> recentLists) {
+        String today=day.format(DateTimeFormatter.BASIC_ISO_DATE);
+        String oldest=day.minusDays(6).format(DateTimeFormatter.BASIC_ISO_DATE);
+        var sameDay=new ArrayList<Article>();
+        var recent=new ArrayList<Article>();
+        var ids=new HashSet<>(excluded);
+        for (var item:candidates) {
+            if (!ids.add(item.id())) continue;
+            if (item.date().equals(today)) sameDay.add(item);
+            else if (!excluded.isEmpty() && item.date().compareTo(oldest)>=0 && item.date().compareTo(today)<0)
+                recent.add(item);
+        }
+        Collections.shuffle(sameDay);
+        Collections.shuffle(recent);
+        sameDay.addAll(recent);
+        // Stable sorting keeps today first within each group of equally recent IDs.
+        if (!excluded.isEmpty()) {
+            var priority=new HashMap<String,Integer>();
+            int rank=0;
+            for (var batch:recentLists) {
+                rank++;
+                for (var id:batch) priority.put(id,rank);
+            }
+            sameDay.sort(Comparator.comparingInt(a->priority.getOrDefault(a.id(),0)));
+        }
+        return List.copyOf(sameDay.subList(0,Math.min(5,sameDay.size())));
     }
     static List<String> paragraphs(Document doc) throws IOException {
         var body = doc.selectFirst("#article_text");
@@ -77,56 +99,95 @@ public class ArticleController {
     @Scheduled(cron="0 0 6 * * *", zone="Asia/Seoul")
     public void refresh() { list(); }
 
-    private LocalDate poolDay;
-    private List<Article> candidates=List.of();
+    private Edition refreshFromSource(LocalDate day,Set<String> exclude) throws IOException {
+        var source=headlines(fetch("https://www.donga.com/en"));
+        if (source.isEmpty()) throw new IOException("Missing headline links");
+        if (edition==null || !day.equals(edition.day())) recentLists.clear();
+        var items=draw(source,day,exclude,recentLists);
+        var next=new Edition(day,items);
+        if (!items.isEmpty()) {
+            store.storeEdition(next);
+            if (!exclude.isEmpty()) {
+                recentLists.addLast(Set.copyOf(exclude));
+                if (recentLists.size()>5) recentLists.removeFirst();
+            }
+            edition=next;
+        }
+        return next;
+    }
 
     @GetMapping
     public synchronized Edition list() {
-        return edition(false);
-    }
-
-    @PostMapping(value="/draw",headers="X-Writing-Helper=draw")
-    public synchronized Edition redraw() {
-        return edition(true);
-    }
-
-    private Edition edition(boolean redraw) {
         LocalDate day=LocalDate.now(SEOUL);
-        String stamp=day.format(DateTimeFormatter.BASIC_ISO_DATE);
         if (edition==null) edition=store.latest();
-        boolean valid=edition!=null && edition.day().equals(day)
-            && edition.articles().stream().allMatch(a->a.date().equals(stamp));
-        if (!redraw && valid && edition.articles().size()==5) return edition;
-        if (!day.equals(poolDay) && !Instant.now().isBefore(retryAfter)) {
+        if (edition!=null && edition.day().equals(day)) return edition;
+        if (!Instant.now().isBefore(retryAfter)) {
             try {
-                candidates=headlines(fetch("https://www.donga.com/en"));
-                if (candidates.isEmpty()) throw new IOException("No headline links found");
-                long count=candidates.stream().filter(a->a.date().equals(stamp)).count();
-                if (count>=5) poolDay=day;
-                else retryAfter=Instant.now().plusSeconds(300);
+                return refreshFromSource(day,Set.of());
             } catch (IOException ex) {
                 retryAfter=Instant.now().plusSeconds(300);
                 LoggerFactory.getLogger(getClass()).warn("Cannot refresh headlines",ex);
-                if (valid && !redraw) return edition;
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
             }
         }
-        if (candidates.isEmpty()) {
-            if (valid) return edition;
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+        throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+    }
+
+    @PostMapping(value="/draw",headers="X-Writing-Helper=draw")
+    public synchronized Edition redraw(@RequestParam(required=false) Set<String> exclude) {
+        var visible=new HashSet<String>();
+        if (exclude!=null) {
+            if (exclude.size()>5 || exclude.stream().anyMatch(id->!id.matches("[0-9]{1,30}")))
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            visible.addAll(exclude);
+        } else {
+            if (edition==null) edition=store.latest();
+            if (edition!=null) for (var item:edition.articles()) visible.add(item.id());
         }
-        var previous=valid ? edition.articles() : List.<Article>of();
-        var items=draw(candidates,day,previous);
-        if (items.isEmpty()) return valid ? edition : new Edition(day,List.of());
-        if (!redraw && previous.size()>=items.size()) return edition;
-        var next=new Edition(day,items);
-        store.storeEdition(next);
-        edition=next;
-        return edition;
+        try {
+            // A user-initiated draw always makes a new upstream request.
+            var next=refreshFromSource(LocalDate.now(SEOUL),visible);
+            if (next.articles().isEmpty() && !visible.isEmpty())
+                throw new ResponseStatusException(HttpStatus.CONFLICT,"No other articles");
+            return next;
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Cannot refresh headlines",ex);
+        }
+    }
+
+    static boolean matchesArticle(String url,String id) {
+        if (url==null) return false;
+        var match=LINK.matcher(url);
+        return match.matches() && match.group(2).equals(id);
     }
 
     @GetMapping("/{id}/info")
-    Article info(@PathVariable String id) { return store.require(id); }
+    synchronized Article info(@PathVariable String id) {
+        if (!id.matches("[1-9][0-9]{0,11}")) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        var known=store.find(id);
+        if (known.isPresent()) return known.get();
+        try {
+            String stamp=LocalDate.now(SEOUL).format(DateTimeFormatter.BASIC_ISO_DATE);
+            var response=connect("https://www.donga.com/en/article/all/"+stamp+"/"+id+"/1")
+                .ignoreHttpErrors(true).execute();
+            if (Set.of(301,302,307,308).contains(response.statusCode())) {
+                var location=response.header("Location");
+                if (!matchesArticle(location,id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+                response=connect(location).ignoreHttpErrors(true).execute();
+            }
+            if (response.statusCode()==404) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            if (response.statusCode()!=200) throw new IOException("Article request failed");
+            var doc=response.parse();
+            var canonical=doc.select("link[rel=canonical]").attr("abs:href");
+            var title=doc.select("meta[property=og:title]").attr("content").strip();
+            if (!matchesArticle(canonical,id) || title.isBlank() || doc.selectFirst("#article_text")==null)
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+            var article=new Article(id,canonical.split("/")[6],title,canonical);
+            store.importArticle(article,paragraphs(doc));
+            return article;
+        } catch (IOException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,"Article unavailable",ex);
+        }
+    }
     @GetMapping("/{id}")
     public synchronized List<String> read(@PathVariable String id) {
         var item=store.require(id);

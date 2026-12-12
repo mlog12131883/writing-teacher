@@ -5,6 +5,12 @@ document.body.insertAdjacentHTML("beforeend",`<main>
 <section id="today">
 <div class="pageTitle"><h1>오늘의 기사 <span id="total"></span></h1><small id="edition"></small></div>
 <div class="bar drawTools"><p class="muted" id="pickInfo" role="status">무작위로 뽑은 기사 중 한 편을 골라 공부해 보세요.</p><button id="redraw" hidden>↻ 다시 뽑기</button></div>
+<form id="lookup">
+<label for="articleId">기사 ID로 열기</label>
+<input id="articleId" type="text" inputmode="numeric" autocomplete="off" maxlength="12" placeholder="예: 6498325" required>
+<button class="primary" id="openId">기사 열기</button>
+<small id="lookupStatus" role="status"></small>
+</form>
 <div id="feed" class="stories" aria-label="기사 선택"></div>
 </section>
 <section id="historyPage" hidden>
@@ -124,7 +130,7 @@ async function select(a){
  document.title=a.title+' · In My Words'
  el('link').href=a.url
  el('headline').textContent=a.title
- el('source').textContent='The Dong-A Ilbo　·　'+a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
+ el('source').textContent='The Dong-A Ilbo　·　ID '+a.id+'　·　'+a.date.replace(/(....)(..)(..)/,'$1.$2.$3')
  el('notice').textContent=''
  count()
  updateReview()
@@ -156,9 +162,12 @@ async function select(a){
 }
 function displayEdition(feed){
  el('edition').textContent=feed.day+'  /  영문 뉴스'
+ const today=feed.day.replaceAll('-','')
+ const recent=feed.articles.filter(a=>a.date!==today).length
  el('pickInfo').textContent=feed.articles.length
-  ? '오늘 발행된 기사 중 무작위로 뽑았어요. 제목을 눌러 공부를 시작하세요.'
-  : '오늘 발행된 기사가 아직 없습니다. 잠시 후 다시 확인해 주세요.'
+  ? (recent ? '오늘 기사 '+(feed.articles.length-recent)+'편 · 최근 7일 내 다른 기사 '+recent+'편'
+            : '오늘 발행된 기사입니다. 제목을 눌러 공부를 시작하세요.')
+  : '오늘 발행된 기사가 아직 없습니다. 기사 ID로도 열 수 있습니다.'
  el('redraw').hidden=false
  el('redraw').textContent=feed.articles.length?'↻ 다시 뽑기':'새 기사 확인'
  showList(feed.articles)
@@ -166,18 +175,48 @@ function displayEdition(feed){
 el('redraw').onclick=async()=>{
  const button=el('redraw')
  button.disabled=true
- el('pickInfo').textContent='오늘의 기사를 다시 고르고 있습니다…'
+ el('pickInfo').textContent='동아일보에서 최신 기사를 가져오고 있습니다…'
  try{
-  const response=await fetch('/api/articles/draw',{method:'POST',headers:{'X-Writing-Helper':'draw'}})
+  const ids=[...feedList.querySelectorAll('[data-article]')].map(row=>row.dataset.article)
+  const query=ids.length?'?exclude='+ids.join(','):''
+  const response=await fetch('/api/articles/draw'+query,{method:'POST',cache:'no-store',headers:{'X-Writing-Helper':'draw'}})
+  if(response.status===409){
+   el('pickInfo').textContent='현재 목록 외에 추천할 기사가 없습니다. 잠시 후 다시 시도해 주세요.'
+   return
+  }
   if(!response.ok) throw new Error('draw')
   const feed=await response.json()
-  const previous=new Set([...feedList.children].map(a=>a.dataset.article))
   displayEdition(feed)
-  if(feed.articles.length && feed.articles.every(a=>previous.has(a.id)))
-   el('pickInfo').textContent='현재 오늘의 기사를 모두 표시하고 있어요.'
+  if(feed.articles.length) el('pickInfo').textContent+=' · '+new Date().toLocaleTimeString('ko-KR')+' 갱신'
  }catch{
-  el('pickInfo').textContent='새 목록을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.'
+  el('pickInfo').textContent='동아일보에서 최신 목록을 가져오지 못했습니다. 다시 시도해 주세요.'
  }finally{button.disabled=false}
+}
+el('lookup').onsubmit=async event=>{
+ event.preventDefault()
+ const id=el('articleId').value.trim()
+ const message=el('lookupStatus')
+ if(!/^[1-9][0-9]{0,11}$/.test(id)){
+  message.textContent='기사 ID는 숫자로 입력하세요.'
+  return
+ }
+ const ticket=navigation
+ el('openId').disabled=true
+ message.textContent='기사를 확인하고 있습니다…'
+ try{
+  const response=await fetch('/api/articles/'+id+'/info',{cache:'no-store'})
+  if(response.status===404){
+   message.textContent='해당 ID의 영문 기사가 없습니다.'
+   return
+  }
+  if(!response.ok) throw new Error('lookup')
+  const article=await response.json()
+  articlesById.set(id,article)
+  message.textContent=''
+  if(ticket===navigation && el('articleId').value.trim()===id) location.hash='today/'+id
+ }catch{
+  message.textContent='기사를 가져올 수 없습니다. 잠시 후 다시 시도해 주세요.'
+ }finally{el('openId').disabled=false}
 }
 const articlesById=new Map()
 let records=[], navigation=0
@@ -192,7 +231,7 @@ function story(container,a,index,from,meta,action){
  number.textContent=String(index+1).padStart(2,'0')
  title.lang='en'
  title.textContent=a.title
- label.textContent=meta
+ label.textContent=meta+'  ·  ID '+a.id
  open.className='openStory'
  open.textContent=action+' →'
  body.append(label,title)
@@ -282,6 +321,7 @@ async function start(){
  try{
   if(local){
    el('archive').hidden=true
+   el('lookup').hidden=true
    el('storageInfo').textContent='파일 시안 · 브라우저에만 저장'
    el('edition').textContent='저장된 기사 · 오프라인 읽기'
    el('pickInfo').textContent='기사 한 편을 골라 읽고, 내 말로 요약해 보세요.'

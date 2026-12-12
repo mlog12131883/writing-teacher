@@ -40,6 +40,12 @@ class LearningStore {
         }
     }
 
+    @Transactional
+    public void importArticle(Article item,List<String> body) {
+        db.update("INSERT INTO article(id,article_day,title,url,paragraphs) VALUES(?,?,?,?,?)",
+            item.id(),item.date(),item.title(),item.url(),json.writeValueAsString(body));
+    }
+
     Edition latest() {
         var date=db.queryForObject("SELECT MAX(edition_day) FROM daily_pick",LocalDate.class);
         if (date==null) return null;
